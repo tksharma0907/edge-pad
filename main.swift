@@ -84,8 +84,8 @@ func update() {
         // The Mac has 16 steps; press one key for each step of finger travel.
         let step = 1 / (16 * Settings.sensitivity)
         let up = a.control == .volume ? 0 : 2
-        while f.y - a.anchorY >= step { pressMediaKey(up); a.anchorY += step }
-        while a.anchorY - f.y >= step { pressMediaKey(up + 1); a.anchorY -= step }
+        while f.y - a.anchorY >= step { pressMediaKey(up); Haptics.tick(); a.anchorY += step }
+        while a.anchorY - f.y >= step { pressMediaKey(up + 1); Haptics.tick(); a.anchorY -= step }
         active = a
         return
     }
@@ -171,31 +171,27 @@ func startTap() -> Bool {
 }
 
 // MARK: - App
+if CommandLine.arguments.contains("--enable-login") {
+    LoginItem.set(true)
+    print("start at login:", LoginItem.isOn)
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--selftest") {
     // Reads only; changes nothing.
     print("trackpads:", startTouches())
     print("volume:", getVolume().map { String($0) } ?? "unavailable")
     print("brightness:", getBrightness().map { String($0) } ?? "unavailable")
     print("accessibility:", AXIsProcessTrusted())
+    print("haptics:", Haptics.tick())
     exit(0)
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var item: NSStatusItem!
     let settings = SettingsWindow()
-    var troubleshooting: NSWindow?
-    @objc func troubleshoot() {
-        if troubleshooting == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: MonitorCard().frame(width: 420).padding(12)))
-            w.title = "Troubleshooting"
-            w.styleMask = [.titled, .closable]
-            w.isReleasedWhenClosed = false
-            w.center()
-            troubleshooting = w
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        troubleshooting?.makeKeyAndOrderFront(nil)
-    }
+    @objc func toggleEnabled() { Settings.d.set(!Settings.enabled, forKey: "enabled") }
+    func menuNeedsUpdate(_ menu: NSMenu) { menu.items.first?.state = Settings.enabled ? .on : .off }
     @objc func openSettings() { settings.show() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         settings.show()
@@ -203,16 +199,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationDidFinishLaunching(_ note: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "EdgePad")
+        item.button?.image = menuBarIcon()
         let menu = NSMenu()
-        menu.addItem(withTitle: "Hold ⌘, slide an edge", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Enabled", action: #selector(toggleEnabled), keyEquivalent: "").target = self
+        menu.delegate = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        menu.addItem(withTitle: "Troubleshoot…", action: #selector(troubleshoot), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Quit EdgePad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         _ = startTouches()
-        settings.show()
+        if !LoginItem.launchedAtLogin { settings.show() }
         let listening = startTap()
         Monitor.shared.log(listening ? "listening for keys" : "no Accessibility permission")
         if !listening {

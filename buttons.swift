@@ -2,7 +2,7 @@
 import SwiftUI
 
 enum ButtonAction: String, CaseIterable, Identifiable {
-    case previous, playPause, next, mute, volumeDown, volumeUp
+    case previous, playPause, next, mute, volumeDown, volumeUp, screenshot, keystroke, appleShortcut
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -12,6 +12,9 @@ enum ButtonAction: String, CaseIterable, Identifiable {
         case .mute: return "Mute"
         case .volumeDown: return "Volume down"
         case .volumeUp: return "Volume up"
+        case .screenshot: return "Screenshot"
+        case .keystroke: return "Keyboard shortcut"
+        case .appleShortcut: return "Apple Shortcut"
         }
     }
     var mediaKey: Int {
@@ -22,12 +25,39 @@ enum ButtonAction: String, CaseIterable, Identifiable {
         case .mute: return 7
         case .volumeDown: return 1
         case .volumeUp: return 0
+        case .screenshot, .keystroke, .appleShortcut: return -1    // not media keys
+        }
+    }
+    // `button` picks that button's own recorded keys or shortcut.
+    func run(_ button: Int) {
+        switch self {
+        case .screenshot: Screenshot.take()
+        case .keystroke:
+            if let combo = KeyCombo.load(button) { combo.send() }
+            else { Toast.shared.show("keyboard", "Record keys in Settings") }
+        case .appleShortcut:
+            let name = AppleShortcuts.name(button)
+            if name.isEmpty { Toast.shared.show(symbol, "Choose a shortcut in Settings") }
+            else { AppleShortcuts.run(name) }
+        default: pressMediaKey(mediaKey)
         }
     }
 }
 
 enum Buttons {
-    static let height: Float = 0.22   // fraction of the trackpad, from the top
+    // Fraction of the trackpad, from the top.
+    static var height: Float { Float(Settings.d.object(forKey: "rowHeight") as? Double ?? 0.22) }
+    // What a button is called: its keys or shortcut name when it has one.
+    static func label(_ i: Int) -> String {
+        switch action(i) {
+        case .keystroke: return KeyCombo.load(i)?.label ?? action(i).title
+        case .appleShortcut: return AppleShortcuts.name(i).isEmpty ? action(i).title : AppleShortcuts.name(i)
+        default: return action(i).title
+        }
+    }
+    // Relative width of each button: 2 is twice as wide as 1.
+    static func weight(_ i: Int) -> Double { Settings.d.object(forKey: "weight\(i)") as? Double ?? 1 }
+    static var totalWeight: Double { (0..<count).reduce(0) { $0 + weight($1) } }
     static let defaults: [ButtonAction] = [.previous, .playPause, .next, .mute, .volumeDown, .volumeUp, .playPause, .mute]
     static var enabled: Bool { Settings.d.object(forKey: "buttonsOn") as? Bool ?? true }
     static var count: Int { min(8, max(1, Settings.d.object(forKey: "buttonCount") as? Int ?? 3)) }
@@ -37,7 +67,12 @@ enum Buttons {
     // Which button is under this point, if any. The row spans the full width.
     static func index(x: Float, y: Float) -> Int? {
         guard Settings.enabled, enabled, y > 1 - height else { return nil }
-        return max(0, min(count - 1, Int(x * Float(count))))
+        var end = 0.0
+        for i in 0..<count {
+            end += weight(i) / totalWeight
+            if Double(x) < end { return i }
+        }
+        return count - 1
     }
 }
 
@@ -48,8 +83,28 @@ var swallowMouseUp = false
 
 func fire(_ button: Int) {
     Monitor.shared.log("button \(button + 1) tapped: \(Buttons.action(button).title)")
-    pressMediaKey(Buttons.action(button).mediaKey)
-    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+    let action = Buttons.action(button)
+    action.run(button)
+    // Volume and mute already get the macOS popup.
+    if action == .playPause {
+        // Give the player a moment to react, then report the new state.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            NowPlaying.shared.refresh {
+                let playing = NowPlaying.shared.playing
+                let symbol = playing == nil ? "playpause.fill" : playing! ? "play.fill" : "pause.fill"
+                let title = playing == nil ? "Play/Pause" : playing! ? "Playing" : "Paused"
+                Toast.shared.show(symbol, title)
+                Monitor.shared.show(symbol, title)
+            }
+        }
+    } else if action == .previous || action == .next {
+        Toast.shared.show(action.symbol, action.title)
+    } else if (action == .keystroke && KeyCombo.load(button) != nil)
+                || (action == .appleShortcut && !AppleShortcuts.name(button).isEmpty) {
+        Toast.shared.show(action.symbol, Buttons.label(button))
+        Monitor.shared.show(action.symbol, Buttons.label(button))
+    }
+    Haptics.tick()
 }
 
 func handleTap(_ sample: (x: Float, y: Float, id: Int32)?, count: Int32) {

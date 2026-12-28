@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p EdgePad.app/Contents/MacOS
-swiftc -O -swift-version 5 main.swift ui.swift buttons.swift monitor.swift -o EdgePad.app/Contents/MacOS/EdgePad
+swiftc -O -swift-version 5 main.swift ui.swift buttons.swift monitor.swift menuicon.swift toast.swift haptics.swift login.swift screenshot.swift nowplaying.swift shortcuts.swift -o EdgePad.app/Contents/MacOS/EdgePad
 mkdir -p EdgePad.app/Contents/Resources
 swift icon.swift
 iconutil -c icns AppIcon.iconset -o EdgePad.app/Contents/Resources/AppIcon.icns

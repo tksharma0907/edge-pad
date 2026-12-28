@@ -1,4 +1,4 @@
-// Settings and the control center window.
+// Settings window, laid out like System Settings.
 import SwiftUI
 import Combine
 
@@ -13,167 +13,319 @@ extension ButtonAction {
     var symbol: String {
         switch self {
         case .previous: return "backward.fill"
-        case .playPause: return "playpause.fill"
+        case .playPause:
+            guard let playing = NowPlaying.shared.playing else { return "playpause.fill" }
+            return playing ? "pause.fill" : "play.fill"
         case .next: return "forward.fill"
         case .mute: return "speaker.slash.fill"
         case .volumeDown: return "speaker.wave.1.fill"
         case .volumeUp: return "speaker.wave.3.fill"
+        case .screenshot: return "camera.viewfinder"
+        case .keystroke: return "keyboard"
+        case .appleShortcut: return "square.stack.3d.up.fill"
         }
     }
 }
 
-enum Zone: Equatable { case brightness, volume, button(Int) }
+enum Page: String, CaseIterable, Identifiable {
+    case controls = "Controls", sliders = "Sliders", haptics = "Haptics"
+    case general = "General", permissions = "Permissions", troubleshooting = "Troubleshooting"
+    var id: String { rawValue }
+    var icon: (String, Color) {
+        switch self {
+        case .controls: return ("hand.tap.fill", .blue)
+        case .sliders: return ("slider.vertical.3", .orange)
+        case .haptics: return ("waveform", .pink)
+        case .general: return ("gearshape.fill", .gray)
+        case .permissions: return ("hand.raised.fill", .indigo)
+        case .troubleshooting: return ("stethoscope", .green)
+        }
+    }
+}
 
 struct SettingsView: View {
-    @AppStorage("enabled") var enabled = true
-    @AppStorage("edgeWidth") var edgeWidth = 0.12
-    @AppStorage("sensitivity") var sensitivity = 1.3
-    @AppStorage("buttonsOn") var buttonsOn = true
-    @AppStorage("buttonCount") var count = 3
-    @State private var zone = Zone.button(0)
+    @State private var page: Page? = .controls
     @State private var trusted = AXIsProcessTrusted()
-    @ObservedObject private var live = Monitor.shared
-    @State private var redraw = 0   // bumps when a button's action changes
+    @State private var recording = CGPreflightScreenCaptureAccess()
+    @AppStorage("buttonsOn") private var buttonsOn = true
+    @AppStorage("buttonCount") private var count = 3
     private let tick = Timer.publish(every: 1.5, on: .main, in: .common).autoconnect()
-    private let padWidth: CGFloat = 440, padHeight: CGFloat = 280
 
-    var body: some View {
-        VStack(spacing: 14) {
-            header
-            HStack(alignment: .top, spacing: 14) {
-                pad
-                inspector
-                    .padding(16)
-                    .frame(width: 240, height: padHeight, alignment: .topLeading)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
-            }
-            footer
-        }
-        .padding(18)
-        .padding(.top, 16)
-        .opacity(1)
-        .onReceive(tick) { _ in trusted = AXIsProcessTrusted() }
-        .onChange(of: count) { if case .button(let i) = zone, i >= count { zone = .button(count - 1) } }
+    // Screen Recording only matters once a button takes screenshots.
+    private var missing: Int {
+        let needsRecording = buttonsOn && (0..<count).contains { Buttons.action($0) == .screenshot }
+        return (trusted ? 0 : 1) + (needsRecording && !recording ? 1 : 0)
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 40, height: 40)
-            VStack(alignment: .leading) {
-                Text("EdgePad").font(.title2.weight(.semibold))
-                Text("Your trackpad, with shortcuts").font(.callout).foregroundStyle(.secondary)
+    var body: some View {
+        NavigationSplitView {
+            List(Page.allCases, selection: $page) { p in
+                Label {
+                    Text(p.rawValue)
+                } icon: {
+                    Image(systemName: p.icon.0).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(p.icon.1.gradient, in: .rect(cornerRadius: 6))
+                }
+                .badge(p == .permissions ? missing : 0)
+                .tag(p)
             }
-            Spacer()
-            Toggle("Enabled", isOn: $enabled).toggleStyle(.switch).labelsHidden()
+            .navigationSplitViewColumnWidth(200)
+        } detail: {
+            Group {
+                switch page ?? .controls {
+                case .controls: ControlsPage()
+                case .sliders: SlidersPage()
+                case .haptics: HapticsPage()
+                case .general: GeneralPage()
+                case .permissions: PermissionsPage(trusted: trusted, recording: recording)
+                case .troubleshooting: TroubleshootingPage()
+                }
+            }
+            .navigationTitle((page ?? .controls).rawValue)
         }
+        .frame(width: 760, height: 540)
+        .onReceive(tick) { _ in
+            trusted = AXIsProcessTrusted()
+            recording = CGPreflightScreenCaptureAccess()
+        }
+    }
+}
+
+// MARK: - Controls: the trackpad itself is the editor
+struct ControlsPage: View {
+    @AppStorage("enabled") private var enabled = true
+    @AppStorage("edgeWidth") private var edgeWidth = 0.12
+    @AppStorage("buttonsOn") private var buttonsOn = true
+    @AppStorage("buttonCount") private var count = 3
+    @AppStorage("rowHeight") private var rowHeight = 0.22
+    @ObservedObject private var live = Monitor.shared
+    @ObservedObject private var media = NowPlaying.shared
+    @State private var editing: Int?
+    @State private var redraw = 0   // bumps when a button changes
+    private let padWidth: CGFloat = 440, padHeight: CGFloat = 250
+
+    var body: some View {
+        Form {
+            Section {
+                pad.frame(maxWidth: .infinity)
+            } footer: {
+                HStack {
+                    Text("Hold ⌘, then tap a button or slide an edge. Click a button to change it.")
+                    Spacer()
+                    if let playing = media.playing {
+                        Label(playing ? "Playing" : "Paused", systemImage: playing ? "waveform" : "pause.circle")
+                            .symbolEffect(.variableColor.iterative, isActive: playing)
+                    }
+                }
+                .font(.callout).foregroundStyle(.secondary)
+            }
+            Section("Top buttons") {
+                Toggle("Show button row", isOn: $buttonsOn)
+                Stepper(value: $count, in: 1...8) { LabeledContent("Number of buttons", value: "\(count)") }
+                    .disabled(!buttonsOn)
+                LabeledContent("Row height") {
+                    Slider(value: $rowHeight, in: 0.14...0.4).frame(width: 200)
+                }
+                .disabled(!buttonsOn)
+                Button("Reset button sizes") {
+                    rowHeight = 0.22
+                    for i in 0..<8 { Settings.d.removeObject(forKey: "weight\(i)") }
+                    redraw += 1
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { media.refresh() }
     }
 
     private var pad: some View {
-        let strip = CGFloat(edgeWidth) * padWidth
+        let side = CGFloat(edgeWidth) * padWidth
         return VStack(spacing: 8) {
             if buttonsOn {
-                HStack(spacing: 5) {
-                    ForEach(0..<count, id: \.self) { i in buttonTile(i) }
+                GeometryReader { geo in
+                    let _ = redraw
+                    let free = geo.size.width - CGFloat(count - 1) * 5
+                    HStack(spacing: 5) {
+                        ForEach(0..<count, id: \.self) { i in
+                            tile(i).frame(width: free * Buttons.weight(i) / Buttons.totalWeight)
+                        }
+                    }
                 }
-                .frame(height: 56)
+                .frame(height: CGFloat(rowHeight) * (padHeight - 20))
             }
             HStack(spacing: 8) {
-                slider(.brightness, "sun.max.fill", .orange, width: strip)
-                VStack(spacing: 10) {
-                    Image(systemName: live.flash?.symbol ?? "command")
-                        .font(.system(size: 34, weight: .light))
-                        .contentTransition(.symbolEffect(.replace))
-                    Text(live.flash?.title ?? "Hold ⌘, then tap or slide")
-                        .font(.callout)
+                strip(symbol: "sun.max.fill", color: .orange, width: side)
+                VStack(spacing: 8) {
+                    Image(systemName: live.flash?.symbol ?? "command").font(.system(size: 30, weight: .light))
+                    Text(live.flash?.title ?? "Trackpad").font(.callout)
                 }
-                .foregroundStyle(live.flash == nil ? .secondary : .primary)
-                .animation(.snappy, value: live.flash?.title)
+                .foregroundStyle(live.flash == nil ? .tertiary : .primary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                slider(.volume, "speaker.wave.2.fill", .blue, width: strip)
+                strip(symbol: "speaker.wave.2.fill", color: .blue, width: side)
             }
         }
         .padding(10)
         .frame(width: padWidth, height: padHeight)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 22))
         .overlay { FingerDot() }
-        .glassEffect(.clear, in: .rect(cornerRadius: 24))
         .opacity(enabled ? 1 : 0.4)
     }
 
-    private func slider(_ target: Zone, _ symbol: String, _ color: Color, width: CGFloat) -> some View {
-        Button { zone = target } label: {
-            VStack {
-                Image(systemName: "chevron.up").font(.caption2)
-                Spacer()
-                Image(systemName: symbol)
-                Spacer()
-                Image(systemName: "chevron.down").font(.caption2)
-            }
-            .padding(.vertical, 12)
+    private func strip(symbol: String, color: Color, width: CGFloat) -> some View {
+        Image(systemName: symbol)
             .frame(width: width)
-            .background(color.opacity(zone == target ? 0.5 : 0.2), in: .capsule)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
+            .frame(maxHeight: .infinity)
+            .background(color.opacity(0.25), in: .capsule)
     }
 
-    private func buttonTile(_ i: Int) -> some View {
+    private func tile(_ i: Int) -> some View {
         let _ = redraw
-        let selected = zone == .button(i)
-        return Button { zone = .button(i) } label: {
-            VStack(spacing: 5) {
-                Image(systemName: Buttons.action(i).symbol).font(.system(size: 17))
-                if count <= 4 { Text(Buttons.action(i).title).font(.caption2).lineLimit(1) }
+        return Button { editing = i } label: {
+            VStack(spacing: 4) {
+                Image(systemName: Buttons.action(i).symbol).font(.system(size: 16))
+                if count <= 4 && rowHeight >= 0.2 { Text(Buttons.label(i)).font(.caption2).lineLimit(1) }
             }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(selected ? AnyShapeStyle(.tint.opacity(0.55)) : AnyShapeStyle(.primary.opacity(0.1)),
-                            in: .rect(cornerRadius: 12))
-                .contentShape(.rect)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(editing == i ? AnyShapeStyle(.tint.opacity(0.5)) : AnyShapeStyle(.primary.opacity(0.1)),
+                        in: .rect(cornerRadius: 11))
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(Buttons.action(i).title)
+        .help(Buttons.label(i))
+        .popover(isPresented: Binding(get: { editing == i }, set: { if !$0 && editing == i { editing = nil } }),
+                 arrowEdge: .bottom) { editor(i) }
     }
 
-    @ViewBuilder private var inspector: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            switch zone {
-            case .brightness, .volume:
-                Text(zone == .volume ? "Right edge: Volume" : "Left edge: Brightness").font(.headline)
-                Text("Slide up or down.").foregroundStyle(.secondary)
-                Text("Edge width  \(Int((edgeWidth * 100).rounded()))%")
-                Slider(value: $edgeWidth, in: 0.06...0.25)
-                Text("Sensitivity  \(String(format: "%.1f", sensitivity))×")
-                Slider(value: $sensitivity, in: 0.6...2.5)
-            case .button(let i):
-                Text("Top button \(i + 1)").font(.headline)
-                Picker("Action", selection: Binding(
-                    get: { let _ = redraw; return Buttons.action(i).rawValue },
-                    set: { Settings.d.set($0, forKey: "button\(i)"); redraw += 1 })) {
-                    ForEach(ButtonAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0.rawValue) }
+    private func editor(_ i: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Button \(i + 1)").font(.headline)
+            Picker("Action", selection: Binding(
+                get: { let _ = redraw; return Buttons.action(i).rawValue },
+                set: { Settings.d.set($0, forKey: "button\(i)"); redraw += 1 })) {
+                ForEach(ButtonAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0.rawValue) }
+            }
+            if Buttons.action(i) == .keystroke { KeyRecorder(index: i) { redraw += 1 } }
+            if Buttons.action(i) == .appleShortcut { ShortcutPicker(index: i) { redraw += 1 } }
+            LabeledContent("Width") {
+                Slider(value: Binding(
+                    get: { let _ = redraw; return Buttons.weight(i) },
+                    set: { Settings.d.set(($0 * 10).rounded() / 10, forKey: "weight\(i)"); redraw += 1 }), in: 0.5...3)
+            }
+            .disabled(count == 1)
+            Button("Try it") { Buttons.action(i).run(i) }
+        }
+        .padding(16)
+        .frame(width: 290)
+    }
+}
+
+// MARK: - Other pages
+struct SlidersPage: View {
+    @AppStorage("edgeWidth") private var edgeWidth = 0.12
+    @AppStorage("sensitivity") private var sensitivity = 1.3
+
+    var body: some View {
+        Form {
+            Section("Edges") {
+                LabeledContent("Left edge", value: "Brightness")
+                LabeledContent("Right edge", value: "Volume")
+            }
+            Section {
+                LabeledContent("Side bar width  \(Int((edgeWidth * 100).rounded()))%") {
+                    Slider(value: $edgeWidth, in: 0.06...0.25).frame(width: 220)
                 }
-                .labelsHidden()
-                Button("Try it") { pressMediaKey(Buttons.action(i).mediaKey) }
-                Divider()
-                Stepper("Buttons in row: \(count)", value: $count, in: 1...8)
-                Toggle("Show button row", isOn: $buttonsOn)
+                LabeledContent("Sensitivity  \(String(format: "%.1f", sensitivity))×") {
+                    Slider(value: $sensitivity, in: 0.6...2.5).frame(width: 220)
+                }
+            } footer: {
+                Text("Higher sensitivity means less finger travel for each step.").foregroundStyle(.secondary)
+            }
+            Button("Reset sliders") { edgeWidth = 0.12; sensitivity = 1.3 }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct HapticsPage: View {
+    @AppStorage("haptics") private var haptics = true
+    @AppStorage("hapticStrength") private var strength = 4
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Haptic ticks", isOn: $haptics)
+                Picker("Strength", selection: $strength) {
+                    Text("Light").tag(3)
+                    Text("Medium").tag(4)
+                    Text("Strong").tag(6)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!haptics)
+                .onChange(of: strength) { Haptics.tick() }
+            } footer: {
+                Text("A tick for each slider step and button tap. Rest a finger on the trackpad to feel a change.")
+                    .foregroundStyle(.secondary)
             }
         }
+        .formStyle(.grouped)
+    }
+}
+
+struct GeneralPage: View {
+    @AppStorage("enabled") private var enabled = true
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Enable EdgePad", isOn: $enabled)
+                LoginToggle()
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct PermissionsPage: View {
+    let trusted: Bool, recording: Bool
+
+    var body: some View {
+        Form {
+            Section {
+                row("Accessibility", "Needed to notice ⌘ and hold the pointer still.", trusted, "Privacy_Accessibility")
+                row("Screen Recording", "Only needed for the Screenshot button.", recording, "Privacy_ScreenCapture")
+            } footer: {
+                Text("After EdgePad is rebuilt, macOS may ask for these again.").foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 
-    private var footer: some View {
-        HStack(spacing: 8) {
-            Circle().fill(!trusted ? .orange : enabled ? .green : .gray).frame(width: 8, height: 8)
-            Text(!trusted ? "EdgePad needs permission to work" : enabled ? "Ready" : "Paused")
-                .font(.callout).foregroundStyle(.secondary)
-            Spacer()
-            if !buttonsOn {
-                Button("Show top buttons") { buttonsOn = true; zone = .button(0) }.buttonStyle(.glass)
-            }
-            if !trusted {
-                Button("Allow Access…") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    private func row(_ name: String, _ why: String, _ granted: Bool, _ pane: String) -> some View {
+        LabeledContent {
+            if granted {
+                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            } else {
+                Button("Allow…") {
+                    if pane == "Privacy_ScreenCapture" { CGRequestScreenCaptureAccess() }
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
                 }
-                .buttonStyle(.glassProminent)
             }
+        } label: {
+            Text(name)
+            Text(why)
+        }
+    }
+}
+
+struct TroubleshootingPage: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Hold ⌘ and touch the trackpad to see what EdgePad detects.").foregroundStyle(.secondary)
+                MonitorCard()
+            }
+            .padding(20)
         }
     }
 }
@@ -182,35 +334,21 @@ final class SettingsWindow {
     private var window: NSWindow?
     func show() {
         if window == nil {
-            let host = NSHostingView(rootView: SettingsView())
-            host.translatesAutoresizingMaskIntoConstraints = false
-            let size = host.fittingSize
-            let backdrop = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
-            backdrop.material = .underWindowBackground
-            backdrop.blendingMode = .behindWindow
-            backdrop.state = .active
-            backdrop.addSubview(host)
-            NSLayoutConstraint.activate([
-                host.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
-                host.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
-                host.topAnchor.constraint(equalTo: backdrop.topAnchor),
-                host.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor),
-            ])
-            let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
-                             backing: .buffered, defer: false)
-            w.title = "EdgePad"
-            w.titleVisibility = .hidden
-            w.titlebarAppearsTransparent = true
-            w.isMovableByWindowBackground = true
-            w.isOpaque = false
-            w.backgroundColor = .clear
-            w.contentView = backdrop
+            let host = NSHostingController(rootView: SettingsView())
+            host.sceneBridgingOptions = [.title, .toolbars]   // page name in the title bar
+            let w = NSWindow(contentViewController: host)
+            w.title = Page.controls.rawValue
+            w.identifier = NSUserInterfaceItemIdentifier("settings")
+            w.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+            w.toolbarStyle = .unified
             w.isReleasedWhenClosed = false
             w.center()
             window = w
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            Monitor.shared.log("window title: \(self?.window?.title ?? "none")")
+        }
     }
 }

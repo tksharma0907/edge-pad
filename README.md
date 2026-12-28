@@ -34,19 +34,16 @@ tccutil reset Accessibility local.edgepad
 
 ## Settings
 
-Open them from the menu bar icon → **Settings…**. Click a zone in the trackpad picture to change it.
+Open them from the menu bar icon → **Settings…**. The sidebar has these pages:
 
-- Edge width and slide sensitivity
-- Number of top buttons (1 to 8) and each button's action: Previous, Play/Pause, Next, Mute, Volume down, Volume up
-- Turn the button row, or all of EdgePad, on and off
+- **Controls:** a picture of the trackpad. Click a button to set its action and width. Also the button row's height and number of buttons (1 to 8). Actions: Previous, Play/Pause, Next, Mute, Volume down, Volume up, Screenshot (select an area; saved to the Desktop and copied), Keyboard shortcut (record the keys) and Apple Shortcut (pick one of yours).
+- **Sliders:** side bar width and sensitivity.
+- **Haptics:** ticks on or off, and Light, Medium or Strong.
+- **General:** enable EdgePad and start at login.
+- **Permissions:** Accessibility, and Screen Recording for screenshots.
+- **Troubleshooting:** the Command key state, finger count, zone and recent events. They are also saved to `~/Library/Logs/EdgePad.log`, which starts fresh at each launch.
 
-The activation key and the height of the button row are set in code (`main.swift`, `buttons.swift`).
-
-## Troubleshooting
-
-Menu bar icon → **Troubleshoot…** shows the ⌘ state, finger count, zone and recent events. The same events are saved to `~/Library/Logs/EdgePad.log`, which starts fresh at each launch.
-
-If nothing responds, check Accessibility first.
+The activation key is set in code (`main.swift`).
 
 ## Files
 
@@ -56,7 +53,14 @@ If nothing responds, check Accessibility first.
 | `buttons.swift` | Top button row and tap detection |
 | `ui.swift` | Settings window |
 | `monitor.swift` | Live view and log |
+| `toast.swift` | Popup shown after a button tap |
+| `haptics.swift` | Trackpad ticks |
+| `login.swift` | Start at login |
+| `screenshot.swift` | Screenshot button action |
+| `nowplaying.swift` | Playing or paused state |
+| `shortcuts.swift` | Keyboard shortcut and Apple Shortcut actions |
 | `icon.swift` | Draws the app icon |
+| `menuicon.swift` | Draws the menu bar icon |
 | `build.sh` | Builds `EdgePad.app` |
 
 ## Limitations
