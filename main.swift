@@ -1,5 +1,5 @@
 // EdgePad: hold either Command key, then slide a finger along a trackpad edge.
-// Right edge = volume, left edge = brightness.
+// Right edge = volume, left edge = brightness, bottom edge = scrub or app switcher.
 import AppKit
 import SwiftUI
 import CoreAudio
@@ -90,6 +90,7 @@ func update() {
         return
     }
     active = nil
+    if strokeInProgress || bottomInProgress { return }
     if Buttons.enabled && f.y > 1 - Buttons.height { return }
     let control: Control
     if f.x > 1 - Settings.edgeWidth { control = .volume }
@@ -117,7 +118,7 @@ let onContact: ContactCallback = { _, touches, count, _, _ in
                       t.load(fromByteOffset: 16, as: Int32.self))
         }
     }
-    DispatchQueue.main.async { finger = sample; Monitor.shared.touch(sample, count: count); handleTap(sample, count: count); update() }
+    DispatchQueue.main.async { finger = sample; Monitor.shared.touch(sample, count: count); handleTap(sample, count: count); handleStroke(sample, count: count); handleBottom(sample, count: count); update() }
     return 0
 }
 
@@ -142,16 +143,22 @@ var tap: CFMachPort?
 let onEvent: CGEventTapCallBack = { _, type, event, _ in
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
         if let t = tap { CGEvent.tapEnable(tap: t, enable: true) }
-        keyHeld = false; active = nil; pending = nil
+        keyHeld = false; active = nil; pending = nil; cancelStroke(); cancelBottom()
     } else if type == .flagsChanged {
         if activationKeyCodes.contains(event.getIntegerValueField(.keyboardEventKeycode)) {
             keyHeld = event.flags.contains(activationFlag)
             Monitor.shared.setKey(keyHeld)
+            if !keyHeld { cancelStroke(); cancelBottom() }
             update()
         }
     } else if buttonsSwallow(type) {
         return nil
-    } else if active != nil && (type == .mouseMoved || type == .scrollWheel) {
+    } else if drawing && (type == .mouseMoved || type == .leftMouseDragged || type == .scrollWheel) {
+        if type != .scrollWheel { CGWarpMouseCursorPosition(frozenCursor) }
+        return nil
+    } else if drawing && type == .leftMouseDown {
+        cancelStroke()      // a real click wins over a drawing
+    } else if (active != nil || bottomMoving) && (type == .mouseMoved || type == .scrollWheel) {
         // Hold the pointer still while a slider is being dragged.
         if type == .mouseMoved { CGWarpMouseCursorPosition(frozenCursor) }
         return nil
@@ -208,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "Quit EdgePad", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         _ = startTouches()
+        Indicators.shared.start()
         if !LoginItem.launchedAtLogin { settings.show() }
         let listening = startTap()
         Monitor.shared.log(listening ? "listening for keys" : "no Accessibility permission")

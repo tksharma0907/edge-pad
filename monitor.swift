@@ -52,6 +52,7 @@ final class Monitor: ObservableObject {
         if let i = Buttons.index(x: x, y: y) { return "button \(i + 1)" }
         if x > 1 - Settings.edgeWidth { return "volume edge" }
         if x < Settings.edgeWidth { return "brightness edge" }
+        if Bottom.contains(y) { return "bottom edge" }
         return "middle"
     }
 }

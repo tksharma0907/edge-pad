@@ -28,12 +28,13 @@ extension ButtonAction {
 }
 
 enum Page: String, CaseIterable, Identifiable {
-    case controls = "Controls", sliders = "Sliders", haptics = "Haptics"
+    case controls = "Controls", gestures = "Gestures", sliders = "Sliders", haptics = "Haptics"
     case general = "General", permissions = "Permissions", troubleshooting = "Troubleshooting"
     var id: String { rawValue }
     var icon: (String, Color) {
         switch self {
         case .controls: return ("hand.tap.fill", .blue)
+        case .gestures: return ("scribble.variable", .purple)
         case .sliders: return ("slider.vertical.3", .orange)
         case .haptics: return ("waveform", .pink)
         case .general: return ("gearshape.fill", .gray)
@@ -53,7 +54,8 @@ struct SettingsView: View {
 
     // Screen Recording only matters once a button takes screenshots.
     private var missing: Int {
-        let needsRecording = buttonsOn && (0..<count).contains { Buttons.action($0) == .screenshot }
+        let needsRecording = (buttonsOn && (0..<count).contains { Buttons.action($0) == .screenshot })
+            || (Gestures.enabled && Shape.allCases.contains { Gestures.action($0) == .copyText })
         return (trusted ? 0 : 1) + (needsRecording && !recording ? 1 : 0)
     }
 
@@ -75,6 +77,7 @@ struct SettingsView: View {
             Group {
                 switch page ?? .controls {
                 case .controls: ControlsPage()
+                case .gestures: GesturesPage()
                 case .sliders: SlidersPage()
                 case .haptics: HapticsPage()
                 case .general: GeneralPage()
@@ -99,6 +102,8 @@ struct ControlsPage: View {
     @AppStorage("buttonsOn") private var buttonsOn = true
     @AppStorage("buttonCount") private var count = 3
     @AppStorage("rowHeight") private var rowHeight = 0.22
+    @AppStorage("bottomAction") private var bottom = BottomAction.scrub.rawValue
+    @AppStorage("bottomHeight") private var bottomHeight = 0.12
     @ObservedObject private var live = Monitor.shared
     @ObservedObject private var media = NowPlaying.shared
     @State private var editing: Int?
@@ -164,6 +169,14 @@ struct ControlsPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 strip(symbol: "speaker.wave.2.fill", color: .blue, width: side)
             }
+            if bottom != BottomAction.off.rawValue {
+                Image(systemName: bottom == BottomAction.apps.rawValue ? "square.on.square" : "arrow.left.and.right")
+                    .font(.caption)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: CGFloat(bottomHeight) * (padHeight - 20))
+                    .background(.green.opacity(0.25), in: .capsule)
+                    .padding(.horizontal, side + 8)
+            }
         }
         .padding(10)
         .frame(width: padWidth, height: padHeight)
@@ -224,24 +237,33 @@ struct ControlsPage: View {
 struct SlidersPage: View {
     @AppStorage("edgeWidth") private var edgeWidth = 0.12
     @AppStorage("sensitivity") private var sensitivity = 1.3
+    @AppStorage("bottomAction") private var bottom = BottomAction.scrub.rawValue
+    @AppStorage("bottomHeight") private var bottomHeight = 0.12
 
     var body: some View {
         Form {
             Section("Edges") {
                 LabeledContent("Left edge", value: "Brightness")
                 LabeledContent("Right edge", value: "Volume")
+                Picker("Bottom edge", selection: $bottom) {
+                    ForEach(BottomAction.allCases) { Text($0.title).tag($0.rawValue) }
+                }
             }
             Section {
                 LabeledContent("Side bar width  \(Int((edgeWidth * 100).rounded()))%") {
                     Slider(value: $edgeWidth, in: 0.06...0.25).frame(width: 220)
                 }
+                LabeledContent("Bottom bar height  \(Int((bottomHeight * 100).rounded()))%") {
+                    Slider(value: $bottomHeight, in: 0.08...0.2).frame(width: 220)
+                }
+                .disabled(bottom == BottomAction.off.rawValue)
                 LabeledContent("Sensitivity  \(String(format: "%.1f", sensitivity))×") {
                     Slider(value: $sensitivity, in: 0.6...2.5).frame(width: 220)
                 }
             } footer: {
                 Text("Higher sensitivity means less finger travel for each step.").foregroundStyle(.secondary)
             }
-            Button("Reset sliders") { edgeWidth = 0.12; sensitivity = 1.3 }
+            Button("Reset sliders") { edgeWidth = 0.12; sensitivity = 1.3; bottomHeight = 0.12 }
         }
         .formStyle(.grouped)
     }
@@ -293,7 +315,7 @@ struct PermissionsPage: View {
         Form {
             Section {
                 row("Accessibility", "Needed to notice ⌘ and hold the pointer still.", trusted, "Privacy_Accessibility")
-                row("Screen Recording", "Only needed for the Screenshot button.", recording, "Privacy_ScreenCapture")
+                row("Screen Recording", "Needed for screenshots and copying text from the screen.", recording, "Privacy_ScreenCapture")
             } footer: {
                 Text("After EdgePad is rebuilt, macOS may ask for these again.").foregroundStyle(.secondary)
             }
