@@ -176,6 +176,7 @@ A reset removes EdgePad from the list. To add it back, use **Allow…** on the P
 
 | Problem | Try |
 |---|---|
+| Stops working after sleep | EdgePad reconnects a couple of seconds after waking. If it does not, quit and open it again |
 | Nothing happens | Check Accessibility is on, and **Enabled** is ticked in the menu |
 | Permission is on but it still does nothing | Run the reset commands above and allow it again |
 | Not listed under Screen Recording | Click **Allow…** on the Permissions page, or add it with **+** |

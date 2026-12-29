@@ -14,7 +14,15 @@ enum Haptics {
     }
 
     // Actuators of the trackpads found by startTouches(), opened once.
-    private static let actuators: [CFTypeRef] = {
+    private static var cache: [CFTypeRef]?
+    static func reset() { cache = nil }
+    private static var actuators: [CFTypeRef] {
+        if let cache { return cache }
+        let found = openActuators()
+        cache = found
+        return found
+    }
+    private static func openActuators() -> [CFTypeRef] {
         guard let list = devices, let deviceID = fn("MTDeviceGetDeviceID", DeviceIDFn.self),
               let create = fn("MTActuatorCreateFromDeviceID", CreateFn.self),
               let open = fn("MTActuatorOpen", OpenFn.self) else { return [] }
@@ -24,7 +32,7 @@ enum Haptics {
             guard deviceID(device, &id) == 0, let a = create(id)?.takeRetainedValue(), open(a) == 0 else { return nil }
             return a
         }
-    }()
+    }
 
     static var enabled: Bool { Settings.d.object(forKey: "haptics") as? Bool ?? true }
     static var strength: Int32 { Int32(Settings.d.object(forKey: "hapticStrength") as? Int ?? 4) }

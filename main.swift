@@ -105,6 +105,7 @@ typealias ContactCallback = @convention(c) (UnsafeMutableRawPointer?, UnsafeMuta
 typealias CreateListFn = @convention(c) () -> Unmanaged<CFArray>
 typealias RegisterFn = @convention(c) (UnsafeMutableRawPointer, ContactCallback) -> Void
 typealias StartFn = @convention(c) (UnsafeMutableRawPointer, Int32) -> Int32
+typealias StopFn = @convention(c) (UnsafeMutableRawPointer) -> Int32
 
 let onContact: ContactCallback = { _, touches, count, _, _ in
     var sample: (x: Float, y: Float, id: Int32)?
@@ -128,6 +129,13 @@ func startTouches() -> Int {
           let c = dlsym(lib, "MTDeviceCreateList"),
           let r = dlsym(lib, "MTRegisterContactFrameCallback"),
           let s = dlsym(lib, "MTDeviceStart") else { return 0 }
+    if let old = devices, let stop = dlsym(lib, "MTDeviceStop"), let remove = dlsym(lib, "MTUnregisterContactFrameCallback") {
+        for i in 0..<CFArrayGetCount(old) {
+            let d = UnsafeMutableRawPointer(mutating: CFArrayGetValueAtIndex(old, i)!)
+            unsafeBitCast(remove, to: RegisterFn.self)(d, onContact)
+            _ = unsafeBitCast(stop, to: StopFn.self)(d)
+        }
+    }
     let list = unsafeBitCast(c, to: CreateListFn.self)().takeRetainedValue()
     devices = list
     for i in 0..<CFArrayGetCount(list) {
@@ -177,6 +185,23 @@ func startTap() -> Bool {
     return true
 }
 
+// MARK: - Sleep and wake
+// macOS stops delivering touches after sleep, so connect to the trackpad again.
+var reconnectWork: DispatchWorkItem?
+func reconnectAfterWake() {
+    reconnectWork?.cancel()
+    let work = DispatchWorkItem {
+        keyHeld = false; finger = nil; active = nil; pending = nil; lastTouch = nil
+        cancelStroke(); cancelBottom()
+        let count = startTouches()
+        Haptics.reset()
+        if let t = tap { CGEvent.tapEnable(tap: t, enable: true) }
+        Monitor.shared.log("reconnected after wake, trackpads: \(count)")
+    }
+    reconnectWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)   // let the hardware come back
+}
+
 // MARK: - App
 if CommandLine.arguments.contains("--enable-login") {
     LoginItem.set(true)
@@ -216,6 +241,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         _ = startTouches()
         Indicators.shared.start()
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in reconnectAfterWake() }
+        }
         if !LoginItem.launchedAtLogin { settings.show() }
         let listening = startTap()
         Monitor.shared.log(listening ? "listening for keys" : "no Accessibility permission")
